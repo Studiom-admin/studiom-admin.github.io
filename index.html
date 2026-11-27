@@ -157,7 +157,7 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
   });
 
   // ---------- Navigation ----------
-  var SECTIONS = { site: [['stats', 'Statistiques'], ['messages', 'Messages'], ['content', 'Contenu']], glimmer: [['gstats', 'Statistiques'], ['settings', 'Réglages'], ['announce', 'Annonce']] };
+  var SECTIONS = { site: [['stats', 'Statistiques'], ['messages', 'Messages'], ['content', 'Contenu']], glimmer: [['gstats', 'Statistiques'], ['suggestions', 'Suggestions'], ['settings', 'Réglages'], ['announce', 'Annonce']] };
   var space = 'site', section = 'stats';
   document.querySelectorAll('[data-space]').forEach(function (b) {
     b.onclick = function () { space = b.dataset.space; section = SECTIONS[space][0][0]; render(); };
@@ -167,7 +167,7 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
     $('sub').innerHTML = SECTIONS[space].map(function (s) { return '<button type="button" data-sec="' + s[0] + '" aria-pressed="' + (s[0] === section) + '">' + s[1] + '</button>'; }).join('');
     $('sub').querySelectorAll('[data-sec]').forEach(function (b) { b.onclick = function () { section = b.dataset.sec; render(); }; });
     $('view').innerHTML = '<p class="muted">Chargement…</p>';
-    ({ stats: siteStats, messages: messages, content: content, gstats: gameStats, settings: settings, announce: announceView })[section]();
+    ({ stats: siteStats, messages: messages, content: content, gstats: gameStats, suggestions: suggestions, settings: settings, announce: announceView })[section]();
   }
 
   // ---------- Outils statistiques ----------
@@ -288,6 +288,31 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
         bars(rows, 'players', 'Joueurs') + '<div class="card"><h2>Niveaux</h2><p class="muted small" style="margin-top:-4px">Un taux de réussite très bas montre un niveau trop difficile.</p>' + funnel + '</div>' +
         topTable('Achats en boutique', sumMap(rows, 'purchases'), names) + topTable('Langues', sumMap(rows, 'langs'), LANGS);
       bindPeriod();
+    }).catch(err);
+  }
+
+  // ---------- Glimmer Maze : suggestions ----------
+  function suggestions() {
+    db.collection('suggestions').orderBy('createdAt', 'desc').limit(200).get().then(function (q) {
+      var unread = 0, html = '';
+      q.forEach(function (d) {
+        var m = d.data(); if (!m.read) unread++;
+        var date = m.createdAt && m.createdAt.toDate ? m.createdAt.toDate().toLocaleString('fr-FR') : '';
+        html += '<div class="msg ' + (m.read ? '' : 'unread') + '"><div class="mhead"><span>Niveau ' + esc(m.level) + ' · ' + esc((m.lang || '').toUpperCase()) + '</span><span>' + esc(date) + '</span></div>' +
+          '<p class="mtext">' + esc(m.text) + '</p><div class="row">' +
+          '<button type="button" class="btn ghost" data-read="' + d.id + '" data-v="' + (m.read ? '0' : '1') + '">' + (m.read ? 'Marquer non lue' : 'Marquer lue') + '</button>' +
+          '<button type="button" class="btn danger" data-del="' + d.id + '">Supprimer</button></div></div>';
+      });
+      $('view').innerHTML = '<div class="card"><h2>Suggestions des joueurs ' + (unread ? '<span class="pill">' + unread + ' non lue' + (unread > 1 ? 's' : '') + '</span>' : '') + '</h2>' +
+        (html || '<p class="muted small">Aucune suggestion pour l\'instant.</p>') + '</div>' +
+        '<p class="muted small">Les suggestions sont anonymes. La politique du jeu promet de les supprimer au plus tard 12 mois après réception.</p>';
+      $('view').querySelectorAll('[data-read]').forEach(function (b) { b.onclick = function () { db.doc('suggestions/' + b.dataset.read).update({ read: b.dataset.v === '1' }).then(render).catch(err); }; });
+      $('view').querySelectorAll('[data-del]').forEach(function (b) {
+        b.onclick = function () {
+          if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Confirmer la suppression'; return; }
+          db.doc('suggestions/' + b.dataset.del).delete().then(function () { toast('Suggestion supprimée'); render(); }).catch(err);
+        };
+      });
     }).catch(err);
   }
 
