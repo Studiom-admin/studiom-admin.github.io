@@ -440,7 +440,7 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
   // ---------- Site : contenu ----------
   function content() {
     db.doc('site/content').get().then(function (d) {
-      var c = d.exists ? d.data() : {}, tx = c.texts || {};
+      var c = d.exists ? d.data() : {}, tx = c.texts || {}, tst = c.testers || {};
       var keys = Object.keys(T.fr);
       var over = [];
       for (var l in tx) for (var k in tx[l]) over.push([l, k, tx[l][k]]);
@@ -448,6 +448,11 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
         '<div class="card"><h2>Glimmer Maze sur Google Play</h2><p class="muted small">Quand le jeu est public, colle ici son lien Play Store : « Bientôt sur Google Play » sera remplacé par un bouton de téléchargement.</p>' +
         '<label class="f">Lien Play Store<input id="gplay" type="url" placeholder="https://play.google.com/store/apps/details?id=io.github.graciaso685prog.glimmermaze" value="' + esc(c.glimmerPlayUrl || '') + '"></label>' +
         '<div class="row"><button class="btn" type="button" id="saveplay">Enregistrer</button><button class="btn ghost" type="button" id="fillplay">Remplir avec l\'adresse prévue</button></div></div>' +
+        '<div class="card"><h2>Appel aux testeurs de Glimmer Maze</h2><p class="muted small" style="margin-top:-4px">Affiche un bandeau sur l\'accueil du site et un encadré « Devenez testeur » sur la page du jeu (8 langues), avec les liens du test fermé.</p>' +
+        '<label class="row" style="margin-bottom:12px;cursor:pointer"><input type="checkbox" id="t-on" style="width:auto"' + (tst.on ? ' checked' : '') + '> Afficher l\'appel aux testeurs</label>' +
+        '<label class="f">Lien du Google Groupe des testeurs<input id="t-grp" type="url" placeholder="https://groups.google.com/g/…" value="' + esc(tst.group || '') + '"></label>' +
+        '<label class="f">Lien d\'inscription au test (Play Console › Test fermé › Testeurs)<input id="t-opt" type="url" value="' + esc(tst.optin || 'https://play.google.com/apps/testing/io.github.graciaso685prog.glimmermaze') + '"></label>' +
+        '<div class="row"><button class="btn" type="button" id="savetst">Enregistrer</button></div><p class="muted small">Pense à décocher quand le jeu passe en production.</p></div>' +
         '<div class="card"><h2>Modifier un texte du site</h2><div class="grid2"><label class="f">Langue<select id="tl">' + Object.keys(LANGS).map(function (l) { return '<option value="' + l + '">' + LANGS[l] + '</option>'; }).join('') + '</select></label>' +
         '<label class="f">Texte<select id="tk">' + keys.map(function (k) { return '<option value="' + k + '">' + esc(k) + '</option>'; }).join('') + '</select></label></div>' +
         '<p class="small muted" style="margin:0 0 6px">Texte d\'origine :</p><p class="small" id="tdef" style="margin:0 0 10px"></p>' +
@@ -456,6 +461,13 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
           return '<tr><td>' + o[0].toUpperCase() + '</td><td>' + esc(o[1]) + '</td><td>' + esc(o[2]) + '</td><td><button class="btn danger" type="button" data-rm="' + o[0] + '|' + o[1] + '">Rétablir</button></td></tr>';
         }).join('') + '</table></div>' : '<p class="muted small">Aucun texte modifié : le site affiche ses textes d\'origine.</p>') + '</div>';
       function showDef() { var l = $('tl').value, k = $('tk').value; $('tdef').textContent = (T[l] && T[l][k]) || ''; $('tv').value = (tx[l] && tx[l][k]) || ''; }
+      $('savetst').onclick = function () {
+        var on = $('t-on').checked, g = $('t-grp').value.trim(), o = $('t-opt').value.trim();
+        if (g && !/^https:\/\/groups\.google\.com\//.test(g)) { toast('Le lien du groupe doit commencer par https://groups.google.com/'); return; }
+        if (o && !/^https:\/\/play\.google\.com\//.test(o)) { toast('Le lien de test doit commencer par https://play.google.com/'); return; }
+        if (on && !g) { toast('Colle d\'abord le lien du Google Groupe'); return; }
+        db.doc('site/content').set({ testers: { on: on, group: g, optin: o } }, { merge: true }).then(function () { toast(on ? 'Appel aux testeurs affiché sur le site' : 'Appel aux testeurs masqué'); }).catch(err);
+      };
       $('tl').onchange = showDef; $('tk').onchange = showDef; showDef();
       $('fillplay').onclick = function () { $('gplay').value = 'https://play.google.com/store/apps/details?id=io.github.graciaso685prog.glimmermaze'; };
       $('saveplay').onclick = function () {
