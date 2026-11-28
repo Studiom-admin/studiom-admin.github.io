@@ -67,6 +67,8 @@ textarea{resize:vertical;min-height:70px}
 .msg .mhead{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted)}
 .msg .mtext{white-space:pre-wrap;margin:6px 0 8px;word-break:break-word}
 .pill{display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;background:var(--sun);color:var(--sun-ink);font-weight:700}
+.danger-zone{border-color:rgba(239,83,80,.5)}
+.danger-zone h2{color:var(--bad)}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 20px);translate:-50% 0;background:var(--surface2);border:1px solid var(--line);padding:10px 16px;border-radius:999px;font-size:14px;z-index:9}
 .center{min-height:70vh;display:grid;place-items:center;text-align:center}
 .center .box{max-width:420px;display:grid;gap:14px;justify-items:center}
@@ -201,13 +203,47 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
   }
   function bindPeriod() { $('view').querySelectorAll('[data-p]').forEach(function (b) { b.onclick = function () { period = +b.dataset.p; render(); }; }); }
 
+  // ---------- Zone de danger : exporter puis réinitialiser une collection de statistiques ----------
+  function dangerZone(col, label) {
+    return '<div class="card danger-zone"><h2>Réinitialiser les ' + label + '</h2>' +
+      '<p class="muted small">Supprime définitivement tous les compteurs (' + label + '). Les messages, suggestions et réglages ne sont pas touchés. Exporte d\'abord si tu veux garder une copie.</p>' +
+      '<div class="row"><button type="button" class="btn ghost" id="dz-export">Exporter (JSON)</button><button type="button" class="btn danger" id="dz-reset">Réinitialiser…</button></div>' +
+      '<div id="dz-confirm" hidden style="margin-top:12px"><label class="f"><span>Tape <strong>EFFACER</strong> pour confirmer</span><input id="dz-input" autocomplete="off" autocapitalize="characters"></label>' +
+      '<div class="row"><button type="button" class="btn danger" id="dz-go" disabled>Tout effacer définitivement</button><button type="button" class="btn ghost" id="dz-cancel">Annuler</button></div></div></div>';
+  }
+  function bindDangerZone(col, label) {
+    $('dz-export').onclick = function () {
+      db.collection(col).get().then(function (q) {
+        var out = {}; q.forEach(function (d) { out[d.id] = d.data(); });
+        var blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
+        var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+        a.download = col + '-' + new Date().toISOString().slice(0, 10) + '.json';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+        toast(q.size + ' jour' + (q.size > 1 ? 's' : '') + ' exporté' + (q.size > 1 ? 's' : ''));
+      }).catch(err);
+    };
+    $('dz-reset').onclick = function () { $('dz-confirm').hidden = false; $('dz-input').focus(); };
+    $('dz-cancel').onclick = function () { $('dz-confirm').hidden = true; $('dz-input').value = ''; $('dz-go').disabled = true; };
+    $('dz-input').oninput = function () { $('dz-go').disabled = this.value.trim().toUpperCase() !== 'EFFACER'; };
+    $('dz-go').onclick = function () {
+      var btn = this; btn.disabled = true; btn.textContent = 'Suppression…';
+      db.collection(col).get().then(function (q) {
+        var docs = q.docs, chunks = [];
+        for (var i = 0; i < docs.length; i += 400) chunks.push(docs.slice(i, i + 400));
+        return chunks.reduce(function (pr, ch) { return pr.then(function () { var b = db.batch(); ch.forEach(function (d) { b.delete(d.ref); }); return b.commit(); }); }, Promise.resolve()).then(function () { return docs.length; });
+      }).then(function (n) { toast(label.charAt(0).toUpperCase() + label.slice(1) + ' réinitialisées (' + n + ' jour' + (n > 1 ? 's' : '') + ' supprimé' + (n > 1 ? 's' : '') + ')'); render(); }).catch(err);
+    };
+  }
+
   // ---------- Site : statistiques ----------
   function siteStats() {
     loadDays('siteStats', period).then(function (rows) {
       $('view').innerHTML = periodPicker() +
         '<div class="kpis"><div class="kpi"><b>' + fmtN(total(rows, 'visits')) + '</b><span>visites</span></div><div class="kpi"><b>' + fmtN(total(rows, 'visitors')) + '</b><span>visiteurs (par jour, cumulés)</span></div></div>' +
-        bars(rows, 'visits', 'Visites') + topTable('Pages vues', sumMap(rows, 'views'), PAGES) + topTable('Langues', sumMap(rows, 'langs'), LANGS);
-      bindPeriod();
+        bars(rows, 'visits', 'Visites') + topTable('Pages vues', sumMap(rows, 'views'), PAGES) + topTable('Langues', sumMap(rows, 'langs'), LANGS) +
+        dangerZone('siteStats', 'statistiques du site');
+      bindPeriod(); bindDangerZone('siteStats', 'statistiques du site');
     }).catch(err);
   }
 
@@ -287,8 +323,9 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
       $('view').innerHTML = periodPicker() +
         '<div class="kpis"><div class="kpi"><b>' + fmtN(total(rows, 'players')) + '</b><span>joueurs (par jour, cumulés)</span></div><div class="kpi"><b>' + fmtN(total(rows, 'sessions')) + '</b><span>ouvertures du jeu</span></div><div class="kpi"><b>' + fmtN(total(rows, 'tutorialDone')) + '</b><span>tutoriels terminés</span></div></div>' +
         bars(rows, 'players', 'Joueurs') + '<div class="card"><h2>Niveaux</h2><p class="muted small" style="margin-top:-4px">Un taux de réussite très bas montre un niveau trop difficile.</p>' + funnel + '</div>' +
-        topTable('Achats en boutique', sumMap(rows, 'purchases'), names) + topTable('Langues', sumMap(rows, 'langs'), LANGS);
-      bindPeriod();
+        topTable('Achats en boutique', sumMap(rows, 'purchases'), names) + topTable('Langues', sumMap(rows, 'langs'), LANGS) +
+        dangerZone('glimmerStats', 'statistiques de Glimmer Maze');
+      bindPeriod(); bindDangerZone('glimmerStats', 'statistiques de Glimmer Maze');
     }).catch(err);
   }
 
