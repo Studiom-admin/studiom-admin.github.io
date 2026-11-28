@@ -199,15 +199,18 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
   function periodPicker(cb) {
     return '<div class="row" style="margin-bottom:12px"><span class="muted small">Période :</span>' + [7, 30, 90].map(function (n) {
       return '<button type="button" class="btn ' + (n === period ? '' : 'ghost') + '" data-p="' + n + '">' + n + ' jours</button>';
-    }).join('') + '</div>';
+    }).join('') + '<button type="button" class="btn ghost" id="pdf-period">Rapport PDF</button></div>';
   }
-  function bindPeriod() { $('view').querySelectorAll('[data-p]').forEach(function (b) { b.onclick = function () { period = +b.dataset.p; render(); }; }); }
+  function bindPeriod(col) {
+    $('view').querySelectorAll('[data-p]').forEach(function (b) { b.onclick = function () { period = +b.dataset.p; render(); }; });
+    if (col && $('pdf-period')) $('pdf-period').onclick = function () { exportPdf(col, days(period)[0], this); };
+  }
 
   // ---------- Zone de danger : exporter puis réinitialiser une collection de statistiques ----------
   function dangerZone(col, label) {
     return '<div class="card danger-zone"><h2>Réinitialiser les ' + label + '</h2>' +
       '<p class="muted small">Supprime définitivement tous les compteurs (' + label + '). Les messages, suggestions et réglages ne sont pas touchés. Exporte d\'abord si tu veux garder une copie.</p>' +
-      '<div class="row"><button type="button" class="btn ghost" id="dz-export">Exporter (JSON)</button><button type="button" class="btn danger" id="dz-reset">Réinitialiser…</button></div>' +
+      '<div class="row"><button type="button" class="btn" id="dz-pdf">Exporter (PDF)</button><button type="button" class="btn ghost" id="dz-export">JSON</button><button type="button" class="btn danger" id="dz-reset">Réinitialiser…</button></div>' +
       '<div id="dz-confirm" hidden style="margin-top:12px"><label class="f"><span>Tape <strong>EFFACER</strong> pour confirmer</span><input id="dz-input" autocomplete="off" autocapitalize="characters"></label>' +
       '<div class="row"><button type="button" class="btn danger" id="dz-go" disabled>Tout effacer définitivement</button><button type="button" class="btn ghost" id="dz-cancel">Annuler</button></div></div></div>';
   }
@@ -223,6 +226,7 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
         toast(q.size + ' jour' + (q.size > 1 ? 's' : '') + ' exporté' + (q.size > 1 ? 's' : ''));
       }).catch(err);
     };
+    $('dz-pdf').onclick = function () { exportPdf(col, null, this); };
     $('dz-reset').onclick = function () { $('dz-confirm').hidden = false; $('dz-input').focus(); };
     $('dz-cancel').onclick = function () { $('dz-confirm').hidden = true; $('dz-input').value = ''; $('dz-go').disabled = true; };
     $('dz-input').oninput = function () { $('dz-go').disabled = this.value.trim().toUpperCase() !== 'EFFACER'; };
@@ -236,6 +240,92 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
     };
   }
 
+  // ---------- Rapport PDF (jsPDF, chargé seulement quand on en a besoin) ----------
+  var pdfLibs = null;
+  function loadScript(src) { return new Promise(function (ok, ko) { var sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = function () { ko(new Error('Chargement impossible : ' + src)); }; document.head.appendChild(sc); }); }
+  function loadPdfLibs() {
+    if (!pdfLibs) pdfLibs = loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')
+      .then(function () { return loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'); })
+      .catch(function (e) { pdfLibs = null; throw e; });
+    return pdfLibs;
+  }
+  function imgData(url) {
+    return fetch(url).then(function (r) { return r.blob(); }).then(function (b) { return new Promise(function (ok) { var fr = new FileReader(); fr.onload = function () { ok(fr.result); }; fr.readAsDataURL(b); }); }).catch(function () { return null; });
+  }
+  var LANG_FR = { fr: 'Français', en: 'Anglais', es: 'Espagnol', pt: 'Portugais', de: 'Allemand', ru: 'Russe', zh: 'Chinois', mn: 'Mongol' };
+  var frDate = function (id) { var p = id.split('-'); return p[2] + '/' + p[1] + '/' + p[0]; };
+  function exportPdf(col, fromId, btn) {
+    var oldTxt = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.textContent = 'Création du PDF…'; }
+    var done = function () { if (btn) { btn.disabled = false; btn.textContent = oldTxt; } };
+    Promise.all([loadPdfLibs(), db.collection(col).get(), imgData('/icon-192.png')]).then(function (res) {
+      var q = res[1], logo = res[2], rows = [];
+      q.forEach(function (d) { if (!fromId || d.id >= fromId) rows.push({ id: d.id, d: d.data() }); });
+      rows.sort(function (a, b) { return a.id < b.id ? -1 : 1; });
+      var site = col === 'siteStats';
+      var doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' });
+      var W = doc.internal.pageSize.getWidth(), M = 40, NAVY = [8, 22, 48], BLUE = [100, 181, 246], YEL = [255, 213, 79], INK = [30, 36, 50], MUTED = [110, 120, 140];
+      // En-tête
+      doc.setFillColor.apply(doc, NAVY); doc.rect(0, 0, W, 96, 'F');
+      if (logo) doc.addImage(logo, 'PNG', M, 22, 52, 52);
+      doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(22);
+      doc.text('Studio', M + 66, 46); var sw = doc.getTextWidth('Studio'); doc.setTextColor.apply(doc, YEL); doc.text('m', M + 66 + sw, 46);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(13); doc.setTextColor.apply(doc, BLUE);
+      doc.text(site ? 'Rapport de statistiques du site' : 'Rapport de statistiques de Glimmer Maze', M + 66, 68);
+      doc.setFontSize(9); doc.setTextColor(200, 210, 230);
+      var now = new Date(); doc.text('Exporté le ' + now.toLocaleDateString('fr-FR') + ' à ' + now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }), W - M, 30, { align: 'right' });
+      var y = 124;
+      doc.setTextColor.apply(doc, INK); doc.setFontSize(11);
+      doc.text(rows.length ? ('Période : du ' + frDate(rows[0].id) + ' au ' + frDate(rows[rows.length - 1].id) + ' (' + rows.length + ' jour' + (rows.length > 1 ? 's' : '') + ' avec activité)') : 'Aucune donnée sur la période.', M, y);
+      y += 18;
+      var tot = function (k) { return rows.reduce(function (a, r) { return a + (r.d[k] || 0); }, 0); };
+      var sum = function (k) { var o = {}; rows.forEach(function (r) { var m = r.d[k] || {}; for (var x in m) o[x] = (o[x] || 0) + m[x]; }); return o; };
+      var kpis = site
+        ? [['Visites', tot('visits')], ['Visiteurs (par jour)', tot('visitors')], ['Pages vues', Object.values(sum('views')).reduce(function (a, b) { return a + b; }, 0)]]
+        : [['Joueurs (par jour)', tot('players')], ['Ouvertures du jeu', tot('sessions')], ['Tutoriels terminés', tot('tutorialDone')], ['Parties jouées', Object.values(sum('starts')).reduce(function (a, b) { return a + b; }, 0)]];
+      var bw = (W - 2 * M - (kpis.length - 1) * 10) / kpis.length;
+      kpis.forEach(function (k, i) {
+        var x = M + i * (bw + 10);
+        doc.setFillColor(238, 244, 252); doc.roundedRect(x, y, bw, 58, 6, 6, 'F');
+        doc.setFillColor.apply(doc, BLUE); doc.rect(x, y + 6, 3, 46, 'F');
+        doc.setTextColor.apply(doc, NAVY); doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.text(String(k[1].toLocaleString('fr-FR')), x + 14, y + 30);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor.apply(doc, MUTED); doc.text(k[0], x + 14, y + 46);
+      });
+      y += 82;
+      var table = function (title, head, body) {
+        if (y > 720) { doc.addPage(); y = 50; }
+        doc.setTextColor.apply(doc, NAVY); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(title, M, y); y += 8;
+        doc.autoTable({ startY: y, head: [head], body: body.length ? body : [[{ content: 'Aucune donnée', colSpan: head.length, styles: { textColor: MUTED, halign: 'center' } }]], margin: { left: M, right: M },
+          theme: 'grid', styles: { font: 'helvetica', fontSize: 9.5, cellPadding: 5, textColor: INK, lineColor: [220, 228, 240], lineWidth: 0.5 },
+          headStyles: { fillColor: NAVY, textColor: 255, fontStyle: 'bold' }, alternateRowStyles: { fillColor: [246, 249, 253] },
+          columnStyles: (function () { var o = {}; for (var i = 1; i < head.length; i++) o[i] = { halign: 'right' }; return o; })() });
+        y = doc.lastAutoTable.finalY + 26;
+      };
+      var pct = function (v, t) { return t ? Math.round(v / t * 100) + ' %' : '—'; };
+      var ranked = function (m, names) { var t = Object.values(m).reduce(function (a, b) { return a + b; }, 0); return Object.keys(m).sort(function (a, b) { return m[b] - m[a]; }).map(function (k) { return [(names && names[k]) || k, m[k].toLocaleString('fr-FR'), pct(m[k], t)]; }); };
+      if (site) {
+        table('Par jour', ['Date', 'Visites', 'Visiteurs'], rows.map(function (r) { return [frDate(r.id), r.d.visits || 0, r.d.visitors || 0]; }));
+        table('Pages vues', ['Page', 'Vues', 'Part'], ranked(sum('views'), PAGES));
+        table('Langues', ['Langue', 'Visites', 'Part'], ranked(sum('langs'), LANG_FR));
+      } else {
+        var st = sum('starts'), wi = sum('wins'), lo = sum('losses'), s3 = sum('stars3');
+        var lv = Object.keys(st).concat(Object.keys(wi), Object.keys(lo)).map(function (k) { return +k.slice(1); }).filter(function (v, i, a) { return v && a.indexOf(v) === i; }).sort(function (a, b) { return a - b; });
+        table('Par jour', ['Date', 'Joueurs', 'Ouvertures', 'Tutoriels', 'Parties', 'Réussites'], rows.map(function (r) {
+          var sm = function (k) { return Object.values(r.d[k] || {}).reduce(function (a, b) { return a + b; }, 0); };
+          return [frDate(r.id), r.d.players || 0, r.d.sessions || 0, r.d.tutorialDone || 0, sm('starts'), sm('wins')];
+        }));
+        table('Niveaux', ['Niveau', 'Parties', 'Réussies', 'Attrapé', 'Taux de réussite', '3 étoiles'], lv.map(function (n) { var k = 'l' + n, w = wi[k] || 0, l = lo[k] || 0; return ['Niveau ' + n, st[k] || 0, w, l, pct(w, w + l), s3[k] || 0]; }));
+        var names = {}; CATALOG.forEach(function (c) { c[1].forEach(function (it) { names[it[0].replace(/-/g, '_')] = c[0] + ' · ' + it[1]; }); });
+        table('Achats en boutique', ['Article', 'Achats', 'Part'], ranked(sum('purchases'), names));
+        table('Langues', ['Langue', 'Ouvertures', 'Part'], ranked(sum('langs'), LANG_FR));
+      }
+      // Pied de page
+      var n = doc.getNumberOfPages();
+      for (var i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(8.5); doc.setTextColor.apply(doc, MUTED); doc.text('Studiom Admin · ' + (site ? 'Site' : 'Glimmer Maze'), M, 815); doc.text('Page ' + i + ' / ' + n, W - M, 815, { align: 'right' }); }
+      doc.save(col + '-' + now.toISOString().slice(0, 10) + '.pdf');
+      toast('Rapport PDF créé');
+    }).catch(function (e) { toast('PDF impossible : ' + (e && e.message || e)); }).then(done);
+  }
+
   // ---------- Site : statistiques ----------
   function siteStats() {
     loadDays('siteStats', period).then(function (rows) {
@@ -243,7 +333,7 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
         '<div class="kpis"><div class="kpi"><b>' + fmtN(total(rows, 'visits')) + '</b><span>visites</span></div><div class="kpi"><b>' + fmtN(total(rows, 'visitors')) + '</b><span>visiteurs (par jour, cumulés)</span></div></div>' +
         bars(rows, 'visits', 'Visites') + topTable('Pages vues', sumMap(rows, 'views'), PAGES) + topTable('Langues', sumMap(rows, 'langs'), LANGS) +
         dangerZone('siteStats', 'statistiques du site');
-      bindPeriod(); bindDangerZone('siteStats', 'statistiques du site');
+      bindPeriod('siteStats'); bindDangerZone('siteStats', 'statistiques du site');
     }).catch(err);
   }
 
@@ -325,7 +415,7 @@ code{font-size:13px;background:var(--bg);padding:6px 8px;border-radius:8px;user-
         bars(rows, 'players', 'Joueurs') + '<div class="card"><h2>Niveaux</h2><p class="muted small" style="margin-top:-4px">Un taux de réussite très bas montre un niveau trop difficile.</p>' + funnel + '</div>' +
         topTable('Achats en boutique', sumMap(rows, 'purchases'), names) + topTable('Langues', sumMap(rows, 'langs'), LANGS) +
         dangerZone('glimmerStats', 'statistiques de Glimmer Maze');
-      bindPeriod(); bindDangerZone('glimmerStats', 'statistiques de Glimmer Maze');
+      bindPeriod('glimmerStats'); bindDangerZone('glimmerStats', 'statistiques de Glimmer Maze');
     }).catch(err);
   }
 
